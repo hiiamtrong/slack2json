@@ -1,28 +1,30 @@
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type BrowserContext } from 'playwright-core';
-import { cloneProfile, type Profile } from './chrome.ts';
+import { readSlackCookies, toInjectedCookies, type Profile } from './chrome.ts';
 import { CliError } from './errors.ts';
 
 export interface Session { token: string; cookieHeader: string; }
 
-// Boots the Slack web client in a throwaway copy of the Chrome profile and reads the
-// workspace's xoxc token from localStorage plus the `d` session cookie.
+// Chrome keeps the Slack cookies encrypted and the cloned profile cannot carry them, so they are
+// decrypted from the profile itself and injected into a throwaway browser that is deleted afterwards.
 export async function openSession(root: string, profile: Profile, workspace: string, opt: { channel: string; headed: boolean; timeoutMs: number; log: (m: string) => void }): Promise<Session> {
-  const tmp = cloneProfile(root, profile.dir, ['slack.com']);
+  const cookies = toInjectedCookies(readSlackCookies(root, profile.dir));
+  const tmp = mkdtempSync(join(tmpdir(), 'slack2json-'));
   let ctx: BrowserContext | undefined;
   try {
-    opt.log(`Launching ${opt.channel}${opt.headed ? '' : ' (headless)'}`);
+    opt.log(`Launching ${opt.channel}${opt.headed ? '' : ' (headless)'} with ${cookies.length} Slack cookies`);
     try {
       ctx = await chromium.launchPersistentContext(tmp, {
         channel: opt.channel, headless: !opt.headed, timeout: Math.min(opt.timeoutMs, 60_000),
         handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
-        // Playwright's default --use-mock-keychain would leave Chrome unable to decrypt the copied cookies.
-        ignoreDefaultArgs: ['--use-mock-keychain', '--enable-automation'],
-        args: [`--profile-directory=${profile.dir}`],
+        ignoreDefaultArgs: ['--enable-automation'],
       });
     } catch (e) {
       throw new CliError('BROWSER_FAILED', (e as Error).message.split('\n')[0], `Is "${opt.channel}" installed? Try --channel msedge|chromium`, 5);
     }
+    await ctx.addCookies(cookies);
     const page = await ctx.newPage();
     await page.goto('https://app.slack.com/client', { waitUntil: 'domcontentloaded', timeout: opt.timeoutMs });
     const deadline = Date.now() + opt.timeoutMs;
@@ -41,8 +43,8 @@ export async function openSession(root: string, profile: Profile, workspace: str
       throw new CliError('NOT_LOGGED_IN', `No Slack session for "${workspace}" in profile ${profile.dir}${seen ? ` (signed in: ${seen})` : ''}`,
         `Open https://${workspace}.slack.com in Chrome profile "${profile.name}" and sign in, then retry`, 4);
     }
-    const cookies = (await ctx.cookies(['https://app.slack.com'])).filter((c) => c.domain.endsWith('slack.com'));
     opt.log(`Session for ${workspace} (${profile.email ?? profile.name})`);
+    // The token is worthless without `d`, and the browser has already accepted every cookie it needs.
     return { token, cookieHeader: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
   } finally {
     await ctx?.close().catch(() => {});

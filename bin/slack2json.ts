@@ -35,8 +35,9 @@ OPTIONS
 
 BEHAVIOR
   stdout carries only the result. Errors go to stderr as "error[CODE]: message" plus a "hint:" line.
-  The Chrome profile is copied to a temp dir (cookies only) and deleted afterwards. The account must
-  be a member of the channel; Slack Connect channels work when that account can open them.
+  The Slack cookies are read from the Chrome profile and injected into a throwaway browser profile
+  that is deleted afterwards. The account must be a member of the channel; Slack Connect channels
+  work when that account can open them.
   Join/leave system messages are skipped.
 `;
 
