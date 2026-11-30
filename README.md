@@ -24,9 +24,12 @@ local path is added as `path`, which is what you want when the output feeds some
 that cannot be downloaded (other workspace, removed, HTTP error) is skipped without `path` and the
 run exits with `error[FILE_ERROR]`, the dump itself is still written.
 
-How it works: copies the profile's cookies to a temp dir, boots `app.slack.com` headless, reads
-the workspace's `xoxc` token from `localStorage`, then calls `conversations.history`,
-`conversations.replies` and `users.info` with that token plus the `d` cookie. Playwright's
-default `--use-mock-keychain` flag is disabled so Chrome can decrypt the copied cookies.
+How it works: reads the Slack cookies from the Chrome profile, decrypts them with the macOS
+`Chrome Safe Storage` key, injects them into a throwaway browser profile, boots `app.slack.com`
+headless, reads the workspace's `xoxc` token from `localStorage`, then calls
+`conversations.history`, `conversations.replies` and `users.info` with that token plus the `d`
+cookie. Only `slack.com` cookies are read, never Google's. When Chrome's cookie encryption cannot
+be unwrapped (no keychain entry, another platform's format) the run fails with
+`COOKIES_UNREADABLE` instead of opening a browser without a session.
 
 Install: `npm install && npm link`. Requires Node >= 22.18 and Google Chrome.
